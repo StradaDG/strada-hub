@@ -91,6 +91,14 @@ body.light .brand:hover .mark{filter:drop-shadow(0 0 6px rgba(0,0,0,.25))}
 .sp .rail.jump{transition:none}
 .sp .nav2{background:none;border:0;color:var(--mute);cursor:pointer;font-size:15px;width:22px;height:38px;padding:0;flex:none}
 .sp .nav2:hover{color:var(--ink)}
+#c-ev{padding:0 2px;min-height:0;overflow:hidden}
+#c-ev .vp{align-self:stretch;display:flex;align-items:center}
+#evrail{width:max-content}
+#c-ev .ev-t{width:var(--evw,250px);flex:none;display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:4px;text-align:left;padding:8px 10px;border-right:1px solid var(--soft);color:inherit;text-decoration:none;cursor:pointer}
+#c-ev .ev-t .dt{font-size:9px;font-weight:600;color:var(--mute);white-space:nowrap}
+#c-ev .ev-t .tm{color:var(--ink);font-size:10.5px;font-weight:600;line-height:1.25;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:break-word}
+#c-ev .ev-t .nm{font-size:9px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#c-ev .ev-t:hover .tm{text-decoration:underline}
 .sp .tile{display:flex;align-items:center;gap:6px;padding:11px 14px;white-space:nowrap;cursor:default;border-right:1px solid var(--soft)}
 .sp svg{width:16px;height:16px;color:var(--ink);opacity:.95}
 .sp .nm{font-size:9.5px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
@@ -196,6 +204,8 @@ body.light .hn{color:#6b4fd8}
     <input type="range" id="nVis" min="2" max="8" step="1">
     <h3>Mostrar</h3>
     <div class="chips" id="cardChips"></div>
+    <h3>Agenda: clave de Ticketmaster (opcional)</h3>
+    <div class="add"><input id="tmKey" class="u" placeholder="Consumer Key de developer.ticketmaster.com"><button class="btn u" id="tmSave">Guardar clave</button></div>
     <h3>Fuentes de noticias</h3>
     <div id="srcList"></div>
     <h3>Agregar fuente (link RSS)</h3>
@@ -212,6 +222,7 @@ body.light .hn{color:#6b4fd8}
 
   <div class="card wxc" id="c-clima" data-name="Clima"><span class="mute">Cargando clima…</span></div>
   <div class="card sp" id="c-dep" data-name="Resultados"><span class="mute">Cargando resultados…</span></div>
+  <div class="card sp" id="c-ev" data-name="Agenda"><span class="mute">Cargando agenda…</span></div>
   <div class="card" id="c-dolar" data-name="Dólar"><span class="mute">Cargando dólar…</span></div>
 
   <button class="arrow" id="up" title="Subir (más nuevas)">▲</button>
@@ -617,6 +628,71 @@ function tkMove(dir){ TK.idle=Date.now()+20e3; tkStep(dir); }
 $('#c-dep').addEventListener('mouseenter',()=>TK.hover=true);
 $('#c-dep').addEventListener('mouseleave',()=>TK.hover=false);
 
+// ===== Agenda musical y de humor (foco Córdoba): Ticketmaster (con clave) + noticias de agencias y recitales =====
+// búsqueda automática en diarios y portales de Córdoba + agencias de venta de entradas (vía Google News)
+const AG_KW = '(recital OR show OR concierto OR "en vivo" OR "stand up" OR cuarteto OR entradas)';
+const AG_SITES = ['lavoz.com.ar','cadena3.com.ar','lanueva.com','eldoce.tv','cba24n.com.ar','passline.com','ticketek.com.ar','alternativateatral.com'];
+const EV_QUERIES = [...AG_SITES.map(x=>`${AG_KW} Córdoba site:${x}`), 'recitales Córdoba', 'cuarteto Córdoba show', 'humor stand up Córdoba'];
+const gnewsUrl = q => `https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=es-419&gl=AR&ceid=AR:es-419`;
+async function tmEvents(){
+  const k=store.get('tmKey','');
+  if(!k) return [];
+  const u=`https://app.ticketmaster.com/discovery/v2/events.json?apikey=${encodeURIComponent(k)}&city=${encodeURIComponent('Córdoba')}&countryCode=AR&classificationName=music,comedy&size=40&sort=date,asc`;
+  const d=await getAny(u);
+  return (d?._embedded?.events||[]).filter(e=>e.url).map(e=>{
+    const s=e.dates?.start; const t=Date.parse(s?.dateTime || (s?.localDate ? s.localDate+'T00:00:00' : ''));
+    return {title:e._embedded?.attractions?.[0]?.name || e.name, link:e.url, date:t||0, upcoming:true,
+      sub:[e._embedded?.venues?.[0]?.name, e.classifications?.[0]?.genre?.name].filter(Boolean).join(' · ')};
+  });
+}
+async function agendaNews(){
+  const res=await Promise.all(EV_QUERIES.map(q=>rss({url:gnewsUrl(q),name:'Agenda',cat:'Agenda'}).catch(()=>[])));
+  return res.flat().map(n=>({title:n.title, link:n.link, date:n.date, upcoming:false, sub:n.src}));
+}
+const evWhen = e => e.upcoming && e.date ? new Date(e.date).toLocaleDateString('es-AR',{day:'numeric',month:'short'}).replace('.','') : 'Nota';
+const evTile = e => `<a class="tile ev-t" data-u="${esc(e.link)}" title="${esc(e.title)}"><span class="dt">${esc(evWhen(e))}</span><span class="tm">${esc(e.title)}</span><span class="nm">${esc(e.sub||'')}</span></a>`;
+async function agenda(){
+  const [tm,nw]=await Promise.all([tmEvents().catch(()=>[]), agendaNews().catch(()=>[])]);
+  const seen=new Set();
+  const all=[...tm.sort((a,b)=>a.date-b.date), ...nw.sort((a,b)=>b.date-a.date)]
+    .filter(e=>{ const k=keyOf(e); if(seen.has(k)||seen.has(e.link)) return false; seen.add(k); seen.add(e.link); return true; })
+    .slice(0,16);
+  if(!all.length){ $('#c-ev').innerHTML='<span class="mute">Sin eventos por ahora</span>'; return; }
+  const row=all.map(evTile).join('');
+  $('#c-ev').innerHTML=`<button class="nav2" data-ev="-1" title="Anterior">‹</button><div class="vp"><div class="rail" id="evrail">${row}${row}</div></div><button class="nav2" data-ev="1" title="Siguiente">›</button>`;
+  EV.i=0; sizeEv(); requestAnimationFrame(()=>evApply(false));
+}
+// la agenda ocupa un poco menos de la mitad de alto que la tarjeta del clima
+// y muestra 3 eventos a la vez: cada tarjeta ocupa un tercio del ancho disponible
+function sizeEv(){
+  const w=$('#c-clima'), c=$('#c-ev'); if(!w || !c) return;
+  c.style.height=Math.round(w.offsetHeight*0.4)+'px';
+  const vp=c.querySelector('.vp'); if(vp && vp.clientWidth) c.style.setProperty('--evw', Math.floor(vp.clientWidth/3)+'px');
+}
+window.addEventListener('resize', sizeEv);
+if(window.ResizeObserver) new ResizeObserver(sizeEv).observe($('#c-clima'));
+// carrusel de la agenda: misma lógica que resultados, con su propia cinta
+const EV = { i:0, idle:0, hover:false };
+function evApply(anim=true){
+  const r=$('#evrail'); if(!r) return;
+  const tiles=[...r.querySelectorAll('.tile')], n=tiles.length/2; if(!n) return;
+  const x=-Math.round(tiles[n+EV.i].offsetLeft);
+  r.classList.toggle('jump', !anim);
+  r.style.transform=`translate3d(${x}px,0,0)`;
+}
+function evStep(dir){
+  const r=$('#evrail'); if(!r) return;
+  const n=r.querySelectorAll('.tile').length/2; if(!n) return;
+  EV.i -= dir; evApply(true);
+  if(EV.i<=-n || EV.i>=n){ setTimeout(()=>{ EV.i=((EV.i%n)+n)%n; evApply(false); }, 750); }
+}
+setInterval(()=>{ if(!EV.hover && Date.now()>EV.idle) evStep(1); }, 3000);
+function evMove(dir){ EV.idle=Date.now()+20e3; evStep(dir); }
+$('#c-ev').addEventListener('mouseenter',()=>EV.hover=true);
+$('#c-ev').addEventListener('mouseleave',()=>EV.hover=false);
+$('#tmKey').value=store.get('tmKey','');
+$('#tmSave').onclick=()=>{ store.set('tmKey',$('#tmKey').value.trim()); agenda(); };
+
 /* ===== Feed: una noticia por tarjeta, viejas arriba, nuevas abajo ===== */
 let items = [];                 // ordenadas de vieja a nueva
 const seen = new Set();
@@ -738,6 +814,7 @@ document.addEventListener('click',e=>{
   if(e.target.closest('#brand')){ open('https://www.instagram.com/hugo_strada/'); return; }
   if(e.target.closest('#c-clima')){ open(RM_APP); return; }
   const tk=e.target.closest('[data-tk]'); if(tk){ tkMove(+tk.dataset.tk); return; }
+  const evb=e.target.closest('[data-ev]'); if(evb){ evMove(+evb.dataset.ev); return; }
   const pk=e.target.closest('[data-pick]'); if(pk){ pickCity(+pk.dataset.pick); return; }
   const au=e.target.closest('[data-auto]'); if(au){ setAuto(au.dataset.auto==='1'); return; }
   const th=e.target.closest('[data-th]'); if(th){ setTheme(th.dataset.th); return; }
@@ -747,13 +824,13 @@ document.addEventListener('click',e=>{
 });
 
 const tick=()=>{const d=new Date(); $('#clock').textContent=d.toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit',hour12:false}); const ds=d.toLocaleDateString('es-AR',{weekday:'long',day:'numeric',month:'short'}).replace(',','').replace('.',''); $('#date').textContent=ds.charAt(0).toUpperCase()+ds.slice(1);};
-$('#bRef').onclick=()=>{place=null;weather();dolar();loadNews();sports()};
+$('#bRef').onclick=()=>{place=null;weather();dolar();loadNews();sports();agenda()};
 
 setAlpha($('#alpha').value); setN($('#nVis').value); setTheme(store.get('theme','dark')); setLock(store.get('locked',false));
 renderSources(); applyHidden();
 tick(); setInterval(tick,30e3);
-weather(); dolar(); loadNews().then(sports); feriado();
-setInterval(()=>{weather();dolar();sports();feriado()}, WX_MIN*6e4);
+weather(); dolar(); loadNews().then(sports); agenda(); feriado();
+setInterval(()=>{weather();dolar();sports();agenda();feriado()}, WX_MIN*6e4);
 setInterval(loadNews, NEWS_MIN*6e4);
 }
 </script>

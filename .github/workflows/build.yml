@@ -1,4 +1,4 @@
-name: Build Windows portable
+name: Build portable (Windows y Mac)
 on:
   push:
     branches: [main]
@@ -31,4 +31,25 @@ jobs:
           gh release upload portable Strada-Hub-portable.exe --clobber
           gh release edit portable --notes "Última versión: ${GITHUB_SHA::7} · $(date -u '+%Y-%m-%d %H:%M UTC'). Bajá Strada-Hub-portable.exe y abrilo, no se instala."
 
-# Mac: se reactiva cuando la versión de Windows esté final.
+  mac-dmg:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+      - run: npm install
+      - run: npx tauri build
+      - name: Publicar .dmg de Mac en release "portable"
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          DMG=$(find src-tauri/target/release/bundle/dmg -name '*.dmg' | head -1)
+          cp "$DMG" Strada-Hub-mac.dmg
+          gh release view portable >/dev/null 2>&1 || gh release create portable --title "Strada Hub portable" --notes "Strada Hub." --prerelease
+          gh release upload portable Strada-Hub-mac.dmg --clobber
